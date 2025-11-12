@@ -8,15 +8,16 @@
 
 ### 전체 구조
 ```
-Frontend (Next.js 14, Port 3000)
+Frontend (Next.js 14)
     ↓
-Gateway (FastAPI, Port 8080)
+Gateway (FastAPI)
     ↓
 Services:
-├── Auth Service (Port 8000) - 사용자 인증 및 권한 관리
-└── CBAM Service (Port 8001) - 핵심 비즈니스 로직
+├── Auth Service - 사용자 인증 및 권한 관리
+├── CBAM Service - 핵심 비즈니스 로직
+└── DataGather Service - LCA 데이터 수집 및 AI 추천
     ↓
-PostgreSQL Database (Port 5432)
+PostgreSQL Database
 ```
 
 ### 기술 스택
@@ -82,18 +83,29 @@ service/
 │   │   ├── router/      # API 라우터
 │   │   └── common/      # 공통 기능
 │   └── requirements.txt
-└── cbam-service/        # CBAM 핵심 서비스
+├── cbam-service/        # CBAM 핵심 서비스
+│   ├── app/
+│   │   ├── domain/      # 도메인별 모듈
+│   │   │   ├── install/     # 사업장 관리
+│   │   │   ├── product/     # 제품 관리
+│   │   │   ├── process/     # 공정 관리
+│   │   │   ├── edge/        # 엣지 관리
+│   │   │   ├── calculation/ # 배출량 계산
+│   │   │   ├── matdir/      # 직접재료 배출량
+│   │   │   ├── fueldir/     # 직접연료 배출량
+│   │   │   └── mapping/     # HS-CN 매핑
+│   │   └── main.py
+│   └── requirements.txt
+└── datagather_service/  # 데이터 수집 및 AI 추천 서비스
     ├── app/
-    │   ├── domain/      # 도메인별 모듈
-    │   │   ├── install/     # 사업장 관리
-    │   │   ├── product/     # 제품 관리
-    │   │   ├── process/     # 공정 관리
-    │   │   ├── edge/        # 엣지 관리
-    │   │   ├── calculation/ # 배출량 계산
-    │   │   ├── matdir/      # 직접재료 배출량
-    │   │   ├── fueldir/     # 직접연료 배출량
-    │   │   └── mapping/     # HS-CN 매핑
-    │   └── main.py
+    │   ├── api/         # 결과/피드백 API
+    │   ├── common/      # 공통 설정
+    │   ├── domain/      # 투입·산출·운송 등 엔티티 정의
+    │   ├── infrastructure/ # DB 연결 및 설정
+    │   ├── models.py
+    │   ├── schemas.py
+    │   └── utils.py
+    ├── main.py          # AI 모델 로딩 및 처리 엔드포인트
     └── requirements.txt
 ```
 
