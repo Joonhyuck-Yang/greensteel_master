@@ -1,0 +1,439 @@
+import { useState, useCallback, useEffect, useRef } from 'react';
+import { useNodesState, useEdgesState, Node, Edge, Connection } from '@xyflow/react';
+import axiosClient, { apiEndpoints } from '@/lib/axiosClient';
+import { Install, Product, Process } from './useProcessManager';
+import { loadReactFlowData } from '@/lib/localGraph';
+
+interface ProcessCanvasData {
+  nodes: Node[];
+  edges: Edge[];
+  installCanvases: { [key: number]: { nodes: Node[]; edges: Edge[] } };
+  activeInstallId: number | null;
+  onNodesChange: any;
+  onEdgesChange: any;
+  handleEdgeCreate: (connection: Connection, callback?: () => void) => Promise<void>;
+  handleInstallSelect: (install: Install) => void;
+  addProductNode: (product: any, onClick?: (product: any) => void) => void;
+  addProcessNode: (process: any, products: any[], onMatDirClick?: (process: any) => void, onFuelDirClick?: (process: any) => void, onDoubleClick?: (process: any) => void) => Promise<void>;
+
+  updateNodeData: (nodeId: string, data: any) => void;
+}
+
+export const useProcessCanvas = (selectedInstall: Install | null) => {
+  // ReactFlow 상태
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
+
+  // 다중 사업장 캔버스 관리
+  const [installCanvases, setInstallCanvases] = useState<{[key: number]: {nodes: Node[], edges: Edge[]}}>({});
+  
+  // activeInstallId를 selectedInstall에서 계산
+  const activeInstallId = selectedInstall?.id || null;
+
+  // 이전 상태를 추적하여 무한 루프 방지
+  const prevInstallIdRef = useRef<number | null>(null);
+  const prevNodesRef = useRef<Node[]>([]);
+  const prevEdgesRef = useRef<Edge[]>([]);
+
+  // 캔버스 상태 변경 시 해당 사업장의 캔버스 데이터 업데이트
+  useEffect(() => {
+    if (activeInstallId) {
+      setInstallCanvases(prev => ({
+        ...prev,
+        [activeInstallId]: { nodes, edges }
+      }));
+    }
+  }, [nodes, edges, activeInstallId]);
+
+  // 컴포넌트 마운트 시 로컬 스토리지에서 React Flow 데이터 로드
+  useEffect(() => {
+    const loadPersistedData = () => {
+      try {
+        const { nodes: persistedNodes, edges: persistedEdges } = loadReactFlowData();
+        if (persistedNodes.length > 0 || persistedEdges.length > 0) {
+          setNodes(persistedNodes);
+          setEdges(persistedEdges);
+          console.log('✅ 로컬 스토리지에서 React Flow 데이터 로드 완료:', persistedNodes.length, '노드,', persistedEdges.length, '엣지');
+        }
+      } catch (error) {
+        console.error('❌ 로컬 스토리지에서 React Flow 데이터 로드 실패:', error);
+      }
+    };
+
+    loadPersistedData();
+  }, []); // 컴포넌트 마운트 시 한 번만 실행
+
+  // selectedInstall 변경 시 캔버스 상태 복원 (안전한 상태 업데이트)
+  useEffect(() => {
+    if (selectedInstall && selectedInstall.id !== prevInstallIdRef.current) {
+      const canvasData = installCanvases[selectedInstall.id] || { nodes: [], edges: [] };
+      
+      // 이전 상태와 동일한지 확인하여 불필요한 업데이트 방지
+      const nodesChanged = JSON.stringify(prevNodesRef.current) !== JSON.stringify(canvasData.nodes);
+      const edgesChanged = JSON.stringify(prevEdgesRef.current) !== JSON.stringify(canvasData.edges);
+      
+      if (nodesChanged) {
+        setNodes(canvasData.nodes);
+        prevNodesRef.current = canvasData.nodes;
+      }
+      
+      if (edgesChanged) {
+        setEdges(canvasData.edges);
+        prevEdgesRef.current = canvasData.edges;
+      }
+      
+      prevInstallIdRef.current = selectedInstall.id;
+    }
+  }, [selectedInstall?.id, installCanvases, setNodes, setEdges]);
+
+  // 사업장 선택 시 캔버스 상태 복원 (이제 useEffect에서 자동 처리)
+  const handleInstallSelect = useCallback((install: Install) => {
+    // 이 함수는 이제 사용되지 않지만, 호환성을 위해 유지
+    // 실제 캔버스 상태 복원은 useEffect에서 자동으로 처리됨
+  }, []);
+
+  // 노드 데이터 업데이트
+  const updateNodeData = useCallback((nodeId: string, newData: any) => {
+    setNodes(prev => prev.map(node => 
+      node.id === nodeId 
+        ? { ...node, data: { ...node.data, ...newData } }
+        : node
+    ));
+  }, [setNodes]);
+
+  // 제품 노드 추가 (안전한 상태 업데이트)
+  const addProductNode = useCallback((product: Product, handleProductNodeClick: (product: Product) => void, onAddProcess?: (product: Product) => void) => {
+    // 🔴 수정: 더 작은 ID 생성 (int32 범위 내)
+    const nodeId = Math.floor(Math.random() * 1000000) + 1; // 1 ~ 1,000,000
+    const actualNodeId = `product-${nodeId}-${Math.random().toString(36).slice(2)}`;
+    
+    const newNode: Node = {
+      id: actualNodeId,
+      type: 'product',  // 'product' 타입으로 설정
+      position: { x: Math.random() * 400 + 100, y: Math.random() * 300 + 100 },
+      data: {
+        id: product.id,  // 실제 제품 ID 추가
+        nodeId: actualNodeId,  // 🔴 추가: 실제 노드 ID를 data에 저장
+        label: product.product_name,  // 🔴 수정: label을 올바르게 설정
+        description: `제품: ${product.product_name}`,
+        variant: 'product',  // 🔴 수정: variant를 'product'로 명시적 설정
+        productData: product,  // 🔴 수정: productData를 올바르게 설정
+        install_id: selectedInstall?.id,
+        onClick: () => handleProductNodeClick(product),
+        onAddProcess: onAddProcess, // 공정 노드 추가 콜백
+        onEditProduct: () => console.log('제품 편집:', product), // 제품 편집 콜백
+        // 🔴 추가: ProductNode가 기대하는 추가 데이터
+        size: 'md',
+        showHandles: true,
+      },
+    };
+
+    console.log('🔍 제품 노드 생성:', newNode); // 🔴 추가: 디버깅 로그
+
+    // setNodes를 사용하여 안전하게 노드 추가
+    setNodes(prev => {
+      const newNodes = [...prev, newNode];
+      prevNodesRef.current = newNodes;
+      console.log('🔍 노드 상태 업데이트:', newNodes); // 🔴 추가: 디버깅 로그
+      return newNodes;
+    });
+  }, [setNodes, selectedInstall?.id]);
+  // 공정 노드 추가 (안전한 상태 업데이트)
+  const addProcessNode = useCallback(async (process: Process, products: Product[], openInputModal: (process: Process) => void, openProcessModal: (process: Process) => void, onDoubleClick?: (process: any) => void) => {
+    // 해당 공정이 사용되는 모든 제품 정보 찾기 (Process 타입에 products 속성이 없으므로 빈 배열로 처리)
+    const relatedProducts: Product[] = [];
+
+    // 공정별 직접귀속배출량 정보 가져오기 (현재 API가 없으므로 임시로 비활성화)
+    let emissionData = null;
+    // TODO: API가 구현되면 활성화
+    // try {
+    //   const response = await axiosClient.get(apiEndpoints.cbam.calculation.process.attrdir(process.id));
+    //   if (response.data) {
+    //     emissionData = {
+    //       attr_em: response.data.attrdir_em || 0,
+    //       total_matdir_emission: response.data.total_matdir_emission || 0,
+    //       total_fueldir_emission: response.data.total_fueldir_emission || 0,
+    //       calculation_date: response.data.calculation_date
+    //     };
+    //   }
+    // } catch (error) {
+    //   console.log(`⚠️ 공정 ${process.id}의 배출량 정보가 아직 없습니다.`);
+    // }
+
+    // 🔴 수정: 더 작은 ID 생성 (int32 범위 내)
+    const nodeId = Math.floor(Math.random() * 1000000) + 1; // 1 ~ 1,000,000
+    const actualNodeId = `process-${nodeId}-${Math.random().toString(36).slice(2)}`;
+    
+    const newNode: Node = {
+      id: actualNodeId,
+      type: 'process',  // 'process' 타입으로 설정
+      position: { x: Math.random() * 400 + 100, y: Math.random() * 300 + 100 },
+      data: {
+        id: process.id,  // 실제 공정 ID 추가
+        nodeId: actualNodeId,  // 🔴 추가: 실제 노드 ID를 data에 저장
+        label: process.process_name,  // 🔴 수정: label을 올바르게 설정
+        description: `공정: ${process.process_name}`,
+        variant: 'process',  // 🔴 수정: variant를 'process'로 명시적 설정
+        processData: {
+          ...process,
+          start_period: 'N/A',
+          end_period: 'N/A',
+          product_names: relatedProducts.map(p => p.product_name).join(', ') || 'N/A',
+          is_many_to_many: relatedProducts.length > 1,
+          install_id: selectedInstall?.id,
+          install_name: selectedInstall?.install_name,
+          current_install_id: selectedInstall?.id,
+          is_readonly: false,
+          // 배출량 정보 추가
+          ...(emissionData || {})
+        },
+        onMatDirClick: (processData: any) => openInputModal(processData),
+        onDoubleClick: onDoubleClick,
+        // 🔴 추가: ProcessNode가 기대하는 추가 데이터
+        size: 'md',
+        showHandles: true,
+      },
+    };
+
+    console.log('🔍 공정 노드 생성:', newNode); // 🔴 추가: 디버깅 로그
+    console.log('🔍 processData 사업장 정보:', {
+      install_id: selectedInstall?.id,
+      install_name: selectedInstall?.install_name
+    });
+    console.log('🔍 selectedInstall 전체 정보:', selectedInstall);
+
+    // setNodes를 사용하여 안전하게 노드 추가
+    setNodes(prev => {
+      const newNodes = [...prev, newNode];
+      prevNodesRef.current = newNodes;
+      console.log('🔍 노드 상태 업데이트:', newNodes); // 🔴 추가: 디버깅 로그
+      return newNodes;
+    });
+  }, [setNodes, selectedInstall?.id]);
+
+
+
+  // 🔧 4방향 연결을 지원하는 Edge 생성 처리
+  const handleEdgeCreate = useCallback(async (params: Connection, updateCallback: () => void = () => {}) => {
+    let tempEdgeId: string | null = null;
+    
+    try {
+      console.log('🔗 Edge 연결 시도:', params);
+      
+      // ✅ React Flow 공식 문서: 기본 파라미터 검증 강화
+      if (!params.source || !params.target) {
+        console.log('❌ source 또는 target이 없음:', params);
+        return;
+      }
+      
+      // ✅ 중복 엣지 방지: 이미 존재하는 연결 확인
+      const existingEdge = edges.find(edge => 
+        edge.source === params.source && 
+        edge.target === params.target &&
+        edge.sourceHandle === params.sourceHandle &&
+        edge.targetHandle === params.targetHandle
+      );
+      
+      if (existingEdge) {
+        console.log('❌ 이미 존재하는 연결:', existingEdge);
+        return;
+      }
+      
+      // Loose 모드에서는 핸들 ID가 선택적이지만, 있으면 사용
+      if (!params.sourceHandle || !params.targetHandle) {
+        console.log('⚠️ 핸들 ID 없음 (Loose 모드에서는 허용):', params);
+        // 핸들 ID가 없어도 연결은 허용하지만, 로깅은 함
+      } else {
+        console.log('✅ 핸들 ID 확인됨:', {
+          sourceHandle: params.sourceHandle,
+          targetHandle: params.targetHandle
+        });
+      }
+      
+      console.log('🔧 4방향 연결 핸들 ID:', {
+        sourceHandle: params.sourceHandle,
+        targetHandle: params.targetHandle
+      });
+      
+      // ✅ React Flow 공식 문서: 임시 Edge 생성으로 사용자 피드백 제공
+      tempEdgeId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const tempEdge = {
+        id: tempEdgeId,
+        source: params.source,
+        target: params.target,
+        sourceHandle: params.sourceHandle,
+        targetHandle: params.targetHandle,
+        type: 'custom',
+        data: { isTemporary: true },
+        style: { strokeDasharray: '5,5', stroke: '#6b7280' }
+      };
+      
+      // ✅ 임시 엣지 추가
+      setEdges(prev => [...prev, tempEdge]);
+      console.log('🔗 임시 Edge 추가됨:', tempEdgeId);
+      
+      // 노드 ID에서 숫자 부분만 추출 (예: "product-123-abc" → 123)
+      const extractNodeId = (nodeId: string): number => {
+        const match = nodeId.match(/(?:product|process|group)-(\d+)/);
+        if (!match) {
+          console.error('❌ 노드 ID 형식이 올바르지 않음:', nodeId);
+          return 0;
+        }
+        
+        const extractedId = parseInt(match[1]);
+        
+        // 🔴 추가: int32 범위 검증
+        if (extractedId > 2147483647 || extractedId < -2147483648) {
+          console.error('❌ 노드 ID가 int32 범위를 초과:', extractedId);
+          return 0;
+        }
+        
+        return extractedId;
+      };
+      
+      // 노드 타입 추출
+      const extractNodeType = (nodeId: string): string => {
+        if (nodeId.startsWith('product-')) return 'product';
+        if (nodeId.startsWith('process-')) return 'process';
+        if (nodeId.startsWith('group-')) return 'group';
+        
+        console.error('❌ 알 수 없는 노드 타입:', nodeId);
+        return 'unknown';
+      };
+      
+      const sourceId = extractNodeId(params.source);
+      const targetId = extractNodeId(params.target);
+      const sourceNodeType = extractNodeType(params.source);
+      const targetNodeType = extractNodeType(params.target);
+      
+      console.log('🔍 추출된 정보:', {
+        source: params.source,
+        target: params.target,
+        sourceId,
+        targetId,
+        sourceNodeType,
+        targetNodeType
+      });
+      
+      // 🔴 추가: 노드 타입 검증
+      if (sourceNodeType === 'unknown' || targetNodeType === 'unknown') {
+        console.error('❌ 유효하지 않은 노드 타입:', { sourceNodeType, targetNodeType });
+        setEdges(prev => prev.filter(edge => edge.id !== tempEdgeId));
+        
+        // 🔴 추가: 사용자에게 오류 알림
+        alert('연결할 수 없는 노드 타입입니다. 노드를 다시 선택해주세요.');
+        return;
+      }
+      
+      if (sourceId === 0 || targetId === 0) {
+        console.error('❌ 유효하지 않은 노드 ID:', { source: params.source, target: params.target });
+        setEdges(prev => prev.filter(edge => edge.id !== tempEdgeId));
+        
+        // 🔴 추가: 사용자에게 오류 알림
+        alert('연결할 수 없는 노드입니다. 노드를 다시 선택해주세요.');
+        return;
+      }
+      
+      // 🔴 추가: Edge 생성 전 최종 검증
+      if (sourceId === targetId) {
+        console.error('❌ 자기 자신과는 연결할 수 없습니다.');
+        setEdges(prev => prev.filter(edge => edge.id !== tempEdgeId));
+        alert('자기 자신과는 연결할 수 없습니다.');
+        return;
+      }
+      
+      // 백엔드에 Edge 생성 요청
+      const edgeData = {
+        source_node_type: sourceNodeType,
+        source_id: sourceId,
+        target_node_type: targetNodeType,
+        target_id: targetId,
+        edge_kind: 'continue'
+      };
+      
+      console.log('🔗 Edge 생성 요청:', edgeData);
+      
+      const response = await axiosClient.post(apiEndpoints.cbam.edge.create, edgeData);
+      
+      if (response.status === 201) {
+        const newEdge = response.data;
+        console.log('✅ Edge 생성 성공:', newEdge);
+        
+        // ✅ React Flow 공식 문서: 임시 Edge를 실제 Edge로 교체
+        setEdges(prev => prev.map(edge => 
+          edge.id === tempEdgeId 
+            ? {
+                id: `e-${newEdge.id}`,
+                source: params.source,
+                target: params.target,
+                sourceHandle: params.sourceHandle,
+                targetHandle: params.targetHandle,
+                type: 'custom',
+                data: { edgeData: newEdge, isTemporary: false },
+                style: { stroke: '#3b82f6' }
+              }
+            : edge
+        ));
+        
+        // 콜백 실행
+        if (updateCallback) {
+          updateCallback();
+        }
+      }
+    } catch (error: any) {
+      // 🔴 개선: 더 자세한 에러 로깅
+      console.error('❌ Edge 생성 실패:', {
+        error: error,
+        message: error.message,
+        response: error.response?.data,
+        status: error.response?.status,
+        params: params
+      });
+      
+      // ✅ React Flow 공식 문서: 에러 발생 시 임시 Edge 제거
+      if (tempEdgeId) {
+        setEdges(prev => prev.filter(edge => edge.id !== tempEdgeId));
+      }
+      
+      // 🔴 추가: 사용자에게 에러 알림
+      let errorMessage = 'Edge 생성에 실패했습니다.';
+      
+      if (error.response?.status === 500) {
+        console.error('🔴 서버 내부 오류 - Edge 생성 실패');
+        errorMessage = '서버 오류가 발생했습니다. 잠시 후 다시 시도해주세요.';
+      } else if (error.response?.status === 400) {
+        console.error('🔴 잘못된 요청 - Edge 데이터 검증 실패');
+        errorMessage = '잘못된 연결 정보입니다. 노드를 다시 선택해주세요.';
+      } else if (error.code === 'NETWORK_ERROR') {
+        console.error('🔴 네트워크 오류 - 서버 연결 실패');
+        errorMessage = '네트워크 연결을 확인해주세요.';
+      } else {
+        console.error('🔴 알 수 없는 오류:', error);
+        errorMessage = '알 수 없는 오류가 발생했습니다.';
+      }
+      
+      // 🔴 추가: 사용자에게 에러 메시지 표시
+      alert(errorMessage);
+    }
+  }, [setEdges, edges]);
+
+  return {
+    // 상태
+    nodes,
+    edges,
+    installCanvases,
+    activeInstallId,
+
+    // 이벤트 핸들러
+    onNodesChange,
+    onEdgesChange,
+    handleEdgeCreate,
+
+    // 액션
+    handleInstallSelect,
+    addProductNode,
+    addProcessNode,
+
+    updateNodeData,
+  };
+};
